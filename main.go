@@ -1,6 +1,9 @@
 package main // declaring the main package
 
-import "fmt" // importing fmt package for formatted I/O
+import (
+	"fmt" // importing fmt package for formatted I/O
+	"sync" // importing sync package for synchronization primitives
+)
 
 type Task struct {
 	ID string // unique identifier for the task
@@ -24,14 +27,23 @@ func main(){
 		Task{
 			ID: "B",
 			Dependencies: []string{"A"},
+			Action: func(){
+				fmt.Println("Executing Task B") // action for task B
+			},
 		},
 		Task{
 			ID: "C",
 			Dependencies: []string{"A"},
+			Action: func(){
+				fmt.Println("Executing Task C") // action for task C
+			},
 		},
 		Task{
 			ID: "D",
 			Dependencies: []string{"B", "C"},
+			Action: func(){
+				fmt.Println("Executing Task D") // action for task D
+			},
 		},
 	}
 	fmt.Println(tasks)
@@ -40,7 +52,7 @@ func main(){
 	// make means initialize a new map
 	// In this case, we are creating a new map to store tasks by their ID.
 	// map[string]Task means that the keys of the map are strings (the task IDs) and the values are of type Task.
-	// C++ euivalent: unordered_map<string,Task> taskMap
+	// C++ equivalent: unordered_map<string,Task> taskMap
 	taskMap := make(map[string]Task) // creating a map to store tasks by their ID
 	// _, t := range tasks means that we are iterating over the tasks slice, and for each task, we are ignoring the index (using _) and storing the task in variable t.
 	for _, t := range tasks {
@@ -102,4 +114,69 @@ func main(){
     	fmt.Println("Cycle detected")
 	}
 	fmt.Println(result) // print the result of the topological sort
+
+	// 4. creating a fresh map to track unfinished dependencies
+	remainingDeps := make(map[string]int) // creating a map to track the number of unfinished dependencies for each task
+	for _,t := range tasks {
+		remainingDeps[t.ID] = len(t.Dependencies) // initializing the remaining dependencies for each task
+	}
+
+	// 5. Find tasks that are ready to execute (i.e., tasks with no remaining dependencies)
+	readyQueue := []string{} // creating a queue
+
+	for _, t := range tasks{
+		if remainingDeps[t.ID] == 0 {
+			readyQueue = append(readyQueue, t.ID) // adding tasks with no remaining dependencies to the ready queue
+		}
+	}
+
+	fmt.Println("Initially ready tasks: ", readyQueue)
+
+	completed := make(chan string) // creating a channel to communicate completed tasks
+	
+	// 6. Execute intially ready tasks concurrently
+
+	completedCount := 0 // counter to track the number of completed tasks
+	// stop when completedCount == len(tasks)
+	var wg sync.WaitGroup // creating a WaitGroup to wait for all goroutines to finish
+
+	// Why two loops?
+	// - Inner loop: launches all currently ready tasks.
+	// - Outer loop: keeps the scheduler alive until every task has completed.
+	for completedCount < len(tasks) {
+		for len(readyQueue) > 0 {
+			id := readyQueue[0] // get the first task ID from the ready queue
+			readyQueue = readyQueue[1:] // remove the first task ID from the ready queue
+
+			wg.Add(1) // increment the WaitGroup counter
+
+			go func(taskID string) {
+				defer wg.Done() // decrement the WaitGroup counter when the goroutine completes
+				taskMap[taskID].Action() // execute the task's action
+				completed <- taskID // send the completed task ID to the channel
+			}(id)
+		}
+
+		completedTaskID := <-completed // receive a completed task ID from the channel
+		
+		completedCount++ // increment the completed task counter
+
+		fmt.Println("Task completed:", completedTaskID) // print the completed task ID
+
+		// 7. Update remaining dependencies and find new ready tasks
+		for _, dependentTaskID := range adjList[completedTaskID] { // iterate over tasks that depend on the completed task
+			remainingDeps[dependentTaskID]-- // decrement the remaining dependencies for the dependent task
+			fmt.Println(dependentTaskID, "remaining dependencies:", remainingDeps[dependentTaskID]) // print the remaining dependencies for the dependent task
+
+			if remainingDeps[dependentTaskID] == 0 {
+				readyQueue = append(readyQueue, dependentTaskID) // add the dependent task to the ready queue if it has 0 remaining dependencies
+			}
+		}
+		// B remaining dependencies: 0
+		// C remaining dependencies: 0
+	}
+	wg.Wait() // wait for all goroutines to finish
+
+	// A WaitGroup tells us when all goroutines are done. But we need something that tells the main scheduler which task just finished.
+	// That's what a channel will do.
 }
