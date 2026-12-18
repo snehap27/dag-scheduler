@@ -3,13 +3,19 @@ package main // declaring the main package
 import (
 	"fmt" // importing fmt package for formatted I/O
 	"sync" // importing sync package for synchronization primitives
+	"time"
 )
 
 type Task struct {
 	ID string // unique identifier for the task
 	// Dependencies mean tasks that MUST finish before this task can run.
 	Dependencies []string // list of task IDs that this task depends on
-	Action func() // function to execute the task
+	Action func() error // to define the action to be performed by the task. It is a function that returns an error.
+}
+
+type TaskResult struct {
+	ID string // the ID of the completed task
+	Error error // the error returned by the task's action (if any)
 }
 
 func main(){
@@ -20,29 +26,37 @@ func main(){
 		Task{
 			ID: "A",
 			Dependencies: []string{},
-			Action: func(){
+			Action: func() error {
 				fmt.Println("Executing Task A") // action for task A
+				time.Sleep(2 * time.Second)
+				return nil // returning nil to indicate successful completion of the task
 			},
 		},
 		Task{
 			ID: "B",
 			Dependencies: []string{"A"},
-			Action: func(){
+			Action: func() error {
 				fmt.Println("Executing Task B") // action for task B
+				time.Sleep(2 * time.Second)
+				return nil
 			},
 		},
 		Task{
 			ID: "C",
 			Dependencies: []string{"A"},
-			Action: func(){
+			Action: func() error {
 				fmt.Println("Executing Task C") // action for task C
+				time.Sleep(2 * time.Second)
+				return nil
 			},
 		},
 		Task{
 			ID: "D",
 			Dependencies: []string{"B", "C"},
-			Action: func(){
+			Action: func() error {
 				fmt.Println("Executing Task D") // action for task D
+				time.Sleep(2 * time.Second)
+				return nil
 			},
 		},
 	}
@@ -132,44 +146,61 @@ func main(){
 
 	fmt.Println("Initially ready tasks: ", readyQueue)
 
-	completed := make(chan string) // creating a channel to communicate completed tasks
+	maxWorkers := 2 // maximum number of concurrent workers
+	running := 0 // counter to track the number of currently running tasks
+
+	completed := make(chan TaskResult, maxWorkers) // creating a buffered channel to receive completed task IDs
 	
 	// 6. Execute intially ready tasks concurrently
 
 	completedCount := 0 // counter to track the number of completed tasks
 	// stop when completedCount == len(tasks)
+
 	var wg sync.WaitGroup // creating a WaitGroup to wait for all goroutines to finish
 
 	// Why two loops?
 	// - Inner loop: launches all currently ready tasks.
-	// - Outer loop: keeps the scheduler alive until every task has completed.
-	for completedCount < len(tasks) {
-		for len(readyQueue) > 0 {
+	// - Outer loop: keeps the scheduler alive until every non-failed task has completed
+	failed := false // flag to indicate if any task has failed
+	for (completedCount < len(tasks) && !failed) || running > 0 {
+		for len(readyQueue) > 0 && running < maxWorkers {
 			id := readyQueue[0] // get the first task ID from the ready queue
 			readyQueue = readyQueue[1:] // remove the first task ID from the ready queue
 
 			wg.Add(1) // increment the WaitGroup counter
+			running++ // increment the running task counter
 
 			go func(taskID string) {
 				defer wg.Done() // decrement the WaitGroup counter when the goroutine completes
-				taskMap[taskID].Action() // execute the task's action
-				completed <- taskID // send the completed task ID to the channel
+
+				err := taskMap[taskID].Action() // execute the task's action
+
+				// Send the completed task ID and any error to the channel
+				completed <- TaskResult{
+					ID: taskID,
+					Error: err,
+				}
 			}(id)
 		}
-
-		completedTaskID := <-completed // receive a completed task ID from the channel
 		
-		completedCount++ // increment the completed task counter
+		result := <-completed // wait for a task to complete and receive its result from the channel
+		running--; // decrement the running task counter
 
-		fmt.Println("Task completed:", completedTaskID) // print the completed task ID
+		if result.Error != nil {
+			fmt.Println("Task failed:", result.ID, result.Error)
+			failed = true
+		} else {
+			completedCount++ // increment the completed task counter
+			fmt.Println("Task completed:", result.ID)
 
-		// 7. Update remaining dependencies and find new ready tasks
-		for _, dependentTaskID := range adjList[completedTaskID] { // iterate over tasks that depend on the completed task
-			remainingDeps[dependentTaskID]-- // decrement the remaining dependencies for the dependent task
-			fmt.Println(dependentTaskID, "remaining dependencies:", remainingDeps[dependentTaskID]) // print the remaining dependencies for the dependent task
+			if !failed {
+				for _, dependentTaskID := range adjList[result.ID] { // iterate over tasks that depend on the completed task
+					remainingDeps[dependentTaskID]-- // decrement the remaining dependencies for the dependent task
 
-			if remainingDeps[dependentTaskID] == 0 {
-				readyQueue = append(readyQueue, dependentTaskID) // add the dependent task to the ready queue if it has 0 remaining dependencies
+					if remainingDeps[dependentTaskID] == 0 {
+						readyQueue = append(readyQueue, dependentTaskID) // add the dependent task to the ready queue if it has no remaining dependencies
+					}
+				}
 			}
 		}
 		// B remaining dependencies: 0
