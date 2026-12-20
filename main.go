@@ -18,6 +18,28 @@ type TaskResult struct {
 	Error error // the error returned by the task's action (if any)
 }
 
+func markSkipped(startID string, adjList map[string][]string, states map[string]string){
+	queue := []string{startID} // initialize a queue with the starting task ID
+	
+	for len(queue) > 0 {
+		current := queue[0] // get the first task ID from the queue
+		queue = queue[1:] // remove the first task ID from the queue
+
+		for _, dependent := range adjList[current] { // iterate over tasks that depend on the current task
+			if (states[dependent] == "Pending") { // if the dependent task is still pending
+				states[dependent] = "Skipped" // mark the dependent task as skipped
+				queue = append(queue, dependent) // add the dependent task to the queue for further processing
+			}
+		}
+	}
+}
+
+// reject empty task list
+if len(tasks) == 0 {
+	fmt.Println("Invalid graph: no tasks provided")
+	return
+}
+
 func main(){
 	// 1. Create tasks with dependencies
 	// 	A → B → D
@@ -38,7 +60,8 @@ func main(){
 			Action: func() error {
 				fmt.Println("Executing Task B") // action for task B
 				time.Sleep(2 * time.Second)
-				return nil
+				// return nil
+				return fmt.Errorf("task B failed")
 			},
 		},
 		Task{
@@ -59,6 +82,33 @@ func main(){
 				return nil
 			},
 		},
+		Task{
+			ID: "E",
+			Dependencies: []string{},
+			Action: func() error {
+				fmt.Println("Executing Task E") // action for task E
+				time.Sleep(2 * time.Second)
+				return nil
+			},
+		},
+		Task{
+			ID: "F",
+			Dependencies: []string{},
+			Action: func() error {
+				fmt.Println("Executing Task F") // action for task F
+				time.Sleep(2 * time.Second)
+				return nil
+			},
+		},
+		Task{
+			ID: "G",
+			Dependencies: []string{},
+			Action: func() error {
+				fmt.Println("Executing Task G") // action for task G
+				time.Sleep(2 * time.Second)
+				return nil
+			},
+		},
 	}
 	fmt.Println(tasks)
 
@@ -67,10 +117,31 @@ func main(){
 	// In this case, we are creating a new map to store tasks by their ID.
 	// map[string]Task means that the keys of the map are strings (the task IDs) and the values are of type Task.
 	// C++ equivalent: unordered_map<string,Task> taskMap
-	taskMap := make(map[string]Task) // creating a map to store tasks by their ID
-	// _, t := range tasks means that we are iterating over the tasks slice, and for each task, we are ignoring the index (using _) and storing the task in variable t.
+	
+	// The taskMap will allow us to quickly look up a task by its ID, which is useful for checking dependencies and executing tasks in the correct order.
+	taskMap := make(map[string]Task)
+
+	// to check for duplicate task IDs, we use the taskMap. ID already exists in the map-> we can print an error msg
 	for _, t := range tasks {
-		taskMap[t.ID] = t // adding each task to the map with its ID as the key
+		// validate that every task has a non-nil Action
+		if t.Action == nil {
+			fmt.Println("Invalid graph: task", t.ID, "has nil Action")
+			return
+		}
+		if t.ID == "" {
+			fmt.Println("Invalid graph: task ID cannot be empty")
+			return
+		}
+	    if _, exists := taskMap[t.ID]; exists {
+    	    fmt.Println("Invalid graph: duplicate task ID", t.ID)
+        	return
+    	}
+    	taskMap[t.ID] = t
+	}
+
+	states := make(map[string]string) // to store the state of each task (e.g., "pending", "running", "completed")
+	for _, t := range tasks {
+		states[t.ID] = "Pending" // initializing the state of each task to "pending"
 	}
 	fmt.Println(taskMap) // printing the task map
 
@@ -83,6 +154,28 @@ func main(){
     // Dependencies: []string{"A"},
 	// this means B depends on A (A->B)
 
+	// validating that every dependency exists
+	for _, t := range tasks {
+		seen := make(map[string]bool)
+		for _, dependency := range t.Dependencies {
+			// checking for duplicate dependencies
+			if seen[dependency] {
+				fmt.Println("Invalid graph: duplicate dependency", dependency, "for task", t.ID)
+				return
+			} else {
+				seen[dependency] = true
+			}
+			// checking if a task depends on itself (self-loop) eg: A-A
+			if dependency == t.ID {
+    			fmt.Println("Invalid graph: task", t.ID, "cannot depend on itself")
+    			return
+			}
+			if _, exists := taskMap[dependency]; !exists { // checking if the dependency exists in the task map
+				fmt.Println("Invalid graph: dependency", dependency, "does not exist")
+				return
+			}
+		}
+	}
 	// forming adjacency list
 	adjList := make(map[string][]string) // creating an adjacency list to represent the graph
 	for _, t := range tasks {
@@ -126,6 +219,7 @@ func main(){
 	}
 	if len(result) != len(tasks) {
     	fmt.Println("Cycle detected")
+		return // since cycle detected, we stop execution.
 	}
 	fmt.Println(result) // print the result of the topological sort
 
@@ -170,6 +264,7 @@ func main(){
 			wg.Add(1) // increment the WaitGroup counter
 			running++ // increment the running task counter
 
+			states[id] = "Running" // update the state of the task to "running"
 			go func(taskID string) {
 				defer wg.Done() // decrement the WaitGroup counter when the goroutine completes
 
@@ -182,14 +277,17 @@ func main(){
 				}
 			}(id)
 		}
-		
+
 		result := <-completed // wait for a task to complete and receive its result from the channel
 		running--; // decrement the running task counter
 
 		if result.Error != nil {
+			states[result.ID] = "Failed"
 			fmt.Println("Task failed:", result.ID, result.Error)
 			failed = true
+			markSkipped(result.ID, adjList, states) // mark all dependent tasks as skipped
 		} else {
+			states[result.ID] = "Success"
 			completedCount++ // increment the completed task counter
 			fmt.Println("Task completed:", result.ID)
 
@@ -207,6 +305,15 @@ func main(){
 		// C remaining dependencies: 0
 	}
 	wg.Wait() // wait for all goroutines to finish
+
+	if failed {
+		for _, t := range tasks {
+			if states[t.ID] == "Pending" {
+				states[t.ID] = "Cancelled"
+			}
+		}
+	}
+	fmt.Println("Final task states: ", states)
 
 	// A WaitGroup tells us when all goroutines are done. But we need something that tells the main scheduler which task just finished.
 	// That's what a channel will do.
