@@ -1,7 +1,7 @@
 package main // declaring the main package
 
 import (
-	"fmt" // importing fmt package for formatted I/O
+	"fmt"  // importing fmt package for formatted I/O
 	"sync" // importing sync package for synchronization primitives
 	"time"
 )
@@ -9,44 +9,77 @@ import (
 type Task struct {
 	ID string // unique identifier for the task
 	// Dependencies mean tasks that MUST finish before this task can run.
-	Dependencies []string // list of task IDs that this task depends on
-	Action func() error // to define the action to be performed by the task. It is a function that returns an error.
+	Dependencies []string     // list of task IDs that this task depends on
+	Action       func() error // to define the action to be performed by the task. It is a function that returns an error.
 }
 
 type TaskResult struct {
-	ID string // the ID of the completed task
-	Error error // the error returned by the task's action (if any)
+	ID    string // the ID of the completed task
+	Error error  // the error returned by the task's action (if any)
 }
 
-func markSkipped(startID string, adjList map[string][]string, states map[string]string){
+func markSkipped(startID string, adjList map[string][]string, states map[string]string) {
 	queue := []string{startID} // initialize a queue with the starting task ID
-	
+
 	for len(queue) > 0 {
 		current := queue[0] // get the first task ID from the queue
-		queue = queue[1:] // remove the first task ID from the queue
+		queue = queue[1:]   // remove the first task ID from the queue
 
 		for _, dependent := range adjList[current] { // iterate over tasks that depend on the current task
-			if (states[dependent] == "Pending") { // if the dependent task is still pending
-				states[dependent] = "Skipped" // mark the dependent task as skipped
+			if states[dependent] == "Pending" { // if the dependent task is still pending
+				states[dependent] = "Skipped"    // mark the dependent task as skipped
 				queue = append(queue, dependent) // add the dependent task to the queue for further processing
 			}
 		}
 	}
 }
 
-// reject empty task list
-if len(tasks) == 0 {
-	fmt.Println("Invalid graph: no tasks provided")
-	return
+func validateTasks(tasks []Task) error {
+	if len(tasks) == 0 {
+		return fmt.Errorf("invalid graph: no tasks provided")
+	}
+
+	taskMap := make(map[string]Task, len(tasks))
+	// First pass: validate task fields and build the ID lookup.
+	for _, t := range tasks {
+		if t.ID == "" {
+			return fmt.Errorf("invalid graph: task ID cannot be empty")
+		}
+		if _, exists := taskMap[t.ID]; exists {
+			return fmt.Errorf("invalid graph: duplicate task ID %s", t.ID)
+		}
+		if t.Action == nil {
+			return fmt.Errorf("invalid graph: task %s has nil Action", t.ID)
+		}
+		taskMap[t.ID] = t
+	}
+
+	// Second pass: validate dependencies after all task IDs are known.
+	for _, t := range tasks {
+		seen := make(map[string]bool, len(t.Dependencies))
+		for _, dependency := range t.Dependencies {
+			if dependency == t.ID {
+				return fmt.Errorf("invalid graph: task %s cannot depend on itself", t.ID)
+			}
+			if seen[dependency] {
+				return fmt.Errorf("invalid graph: duplicate dependency %s for task %s", dependency, t.ID)
+			}
+			seen[dependency] = true
+			if _, exists := taskMap[dependency]; !exists {
+				return fmt.Errorf("invalid graph: dependency %s does not exist", dependency)
+			}
+		}
+	}
+	return nil
 }
 
-func main(){
+func main() {
 	// 1. Create tasks with dependencies
 	// 	A → B → D
 	//   ↘ C ↗
 	tasks := []Task{
 		Task{
-			ID: "A",
+			ID:           "A",
 			Dependencies: []string{},
 			Action: func() error {
 				fmt.Println("Executing Task A") // action for task A
@@ -55,7 +88,7 @@ func main(){
 			},
 		},
 		Task{
-			ID: "B",
+			ID:           "B",
 			Dependencies: []string{"A"},
 			Action: func() error {
 				fmt.Println("Executing Task B") // action for task B
@@ -65,7 +98,7 @@ func main(){
 			},
 		},
 		Task{
-			ID: "C",
+			ID:           "C",
 			Dependencies: []string{"A"},
 			Action: func() error {
 				fmt.Println("Executing Task C") // action for task C
@@ -74,7 +107,7 @@ func main(){
 			},
 		},
 		Task{
-			ID: "D",
+			ID:           "D",
 			Dependencies: []string{"B", "C"},
 			Action: func() error {
 				fmt.Println("Executing Task D") // action for task D
@@ -83,7 +116,7 @@ func main(){
 			},
 		},
 		Task{
-			ID: "E",
+			ID:           "E",
 			Dependencies: []string{},
 			Action: func() error {
 				fmt.Println("Executing Task E") // action for task E
@@ -92,7 +125,7 @@ func main(){
 			},
 		},
 		Task{
-			ID: "F",
+			ID:           "F",
 			Dependencies: []string{},
 			Action: func() error {
 				fmt.Println("Executing Task F") // action for task F
@@ -101,7 +134,7 @@ func main(){
 			},
 		},
 		Task{
-			ID: "G",
+			ID:           "G",
 			Dependencies: []string{},
 			Action: func() error {
 				fmt.Println("Executing Task G") // action for task G
@@ -110,72 +143,42 @@ func main(){
 			},
 		},
 	}
-	fmt.Println(tasks)
+	if err := RunWorkflow(tasks); err != nil {
+		fmt.Println(err)
+	}
+}
+
+func RunWorkflow(tasks []Task) error {
+	if err := validateTasks(tasks); err != nil {
+		return err
+	}
 
 	// 2. Create task map for easy access
 	// make means initialize a new map
 	// In this case, we are creating a new map to store tasks by their ID.
 	// map[string]Task means that the keys of the map are strings (the task IDs) and the values are of type Task.
 	// C++ equivalent: unordered_map<string,Task> taskMap
-	
-	// The taskMap will allow us to quickly look up a task by its ID, which is useful for checking dependencies and executing tasks in the correct order.
-	taskMap := make(map[string]Task)
 
-	// to check for duplicate task IDs, we use the taskMap. ID already exists in the map-> we can print an error msg
+	// The taskMap will allow us to quickly look up a task by its ID, which is useful for checking dependencies and executing tasks in the correct order.
+	taskMap := make(map[string]Task, len(tasks))
 	for _, t := range tasks {
-		// validate that every task has a non-nil Action
-		if t.Action == nil {
-			fmt.Println("Invalid graph: task", t.ID, "has nil Action")
-			return
-		}
-		if t.ID == "" {
-			fmt.Println("Invalid graph: task ID cannot be empty")
-			return
-		}
-	    if _, exists := taskMap[t.ID]; exists {
-    	    fmt.Println("Invalid graph: duplicate task ID", t.ID)
-        	return
-    	}
-    	taskMap[t.ID] = t
+		taskMap[t.ID] = t
 	}
 
 	states := make(map[string]string) // to store the state of each task (e.g., "pending", "running", "completed")
 	for _, t := range tasks {
 		states[t.ID] = "Pending" // initializing the state of each task to "pending"
 	}
-	fmt.Println(taskMap) // printing the task map
 
 	// 3. Topo Sort (kahn's)
 	// using bfs -> indegree array, queue, result array
 	// Dependencies mean tasks that MUST finish before this task can run.
-	// eg: 
+	// eg:
 	// Task{
-    // ID: "B",
-    // Dependencies: []string{"A"},
+	// ID: "B",
+	// Dependencies: []string{"A"},
 	// this means B depends on A (A->B)
 
-	// validating that every dependency exists
-	for _, t := range tasks {
-		seen := make(map[string]bool)
-		for _, dependency := range t.Dependencies {
-			// checking for duplicate dependencies
-			if seen[dependency] {
-				fmt.Println("Invalid graph: duplicate dependency", dependency, "for task", t.ID)
-				return
-			} else {
-				seen[dependency] = true
-			}
-			// checking if a task depends on itself (self-loop) eg: A-A
-			if dependency == t.ID {
-    			fmt.Println("Invalid graph: task", t.ID, "cannot depend on itself")
-    			return
-			}
-			if _, exists := taskMap[dependency]; !exists { // checking if the dependency exists in the task map
-				fmt.Println("Invalid graph: dependency", dependency, "does not exist")
-				return
-			}
-		}
-	}
 	// forming adjacency list
 	adjList := make(map[string][]string) // creating an adjacency list to represent the graph
 	for _, t := range tasks {
@@ -193,7 +196,7 @@ func main(){
 
 	// queue for bfs
 	queue := []string{} // creating a queue for storing tasks (task IDs) with indegree = 0
-	for _,t := range tasks {
+	for _, t := range tasks {
 		if indegree[t.ID] == 0 {
 			queue = append(queue, t.ID) // adding tasks with indegree 0 to the queue
 		}
@@ -205,10 +208,10 @@ func main(){
 	// bfs
 	for len(queue) > 0 {
 		currentTaskID := queue[0] // get the first task ID from the queue
-		queue = queue[1:] // remove the first task ID from the queue
+		queue = queue[1:]         // remove the first task ID from the queue
 
 		result = append(result, currentTaskID) // add the current task ID to the result
-		
+
 		for _, dependentTaskID := range adjList[currentTaskID] { // iterate over tasks that depend on the current task
 			indegree[dependentTaskID]-- // decrement the indegree of the dependent task
 
@@ -218,21 +221,19 @@ func main(){
 		}
 	}
 	if len(result) != len(tasks) {
-    	fmt.Println("Cycle detected")
-		return // since cycle detected, we stop execution.
+		return fmt.Errorf("invalid graph: cycle detected")
 	}
-	fmt.Println(result) // print the result of the topological sort
 
 	// 4. creating a fresh map to track unfinished dependencies
 	remainingDeps := make(map[string]int) // creating a map to track the number of unfinished dependencies for each task
-	for _,t := range tasks {
+	for _, t := range tasks {
 		remainingDeps[t.ID] = len(t.Dependencies) // initializing the remaining dependencies for each task
 	}
 
 	// 5. Find tasks that are ready to execute (i.e., tasks with no remaining dependencies)
 	readyQueue := []string{} // creating a queue
 
-	for _, t := range tasks{
+	for _, t := range tasks {
 		if remainingDeps[t.ID] == 0 {
 			readyQueue = append(readyQueue, t.ID) // adding tasks with no remaining dependencies to the ready queue
 		}
@@ -241,10 +242,10 @@ func main(){
 	fmt.Println("Initially ready tasks: ", readyQueue)
 
 	maxWorkers := 2 // maximum number of concurrent workers
-	running := 0 // counter to track the number of currently running tasks
+	running := 0    // counter to track the number of currently running tasks
 
 	completed := make(chan TaskResult, maxWorkers) // creating a buffered channel to receive completed task IDs
-	
+
 	// 6. Execute intially ready tasks concurrently
 
 	completedCount := 0 // counter to track the number of completed tasks
@@ -258,7 +259,7 @@ func main(){
 	failed := false // flag to indicate if any task has failed
 	for (completedCount < len(tasks) && !failed) || running > 0 {
 		for len(readyQueue) > 0 && running < maxWorkers {
-			id := readyQueue[0] // get the first task ID from the ready queue
+			id := readyQueue[0]         // get the first task ID from the ready queue
 			readyQueue = readyQueue[1:] // remove the first task ID from the ready queue
 
 			wg.Add(1) // increment the WaitGroup counter
@@ -272,14 +273,14 @@ func main(){
 
 				// Send the completed task ID and any error to the channel
 				completed <- TaskResult{
-					ID: taskID,
+					ID:    taskID,
 					Error: err,
 				}
 			}(id)
 		}
 
 		result := <-completed // wait for a task to complete and receive its result from the channel
-		running--; // decrement the running task counter
+		running--             // decrement the running task counter
 
 		if result.Error != nil {
 			states[result.ID] = "Failed"
@@ -317,4 +318,9 @@ func main(){
 
 	// A WaitGroup tells us when all goroutines are done. But we need something that tells the main scheduler which task just finished.
 	// That's what a channel will do.
+	if failed {
+		return fmt.Errorf("workflow execution failed")
+	}
+
+	return nil
 }
